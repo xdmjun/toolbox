@@ -18,8 +18,12 @@
  *
  * 契约：
  *   - stdin: JSON {session_id, hook_event_name, cwd, tool_name, tool_input}（可能为空，退化为环境变量）
- *   - stdout: 放行 = 静默退出 0；拦截 = 单行 JSON {"action":"block","decision":"block","reason":...}
+ *   - stdout: 放行 = 静默退出 0；拦截 = 单行 JSON {"action":"block","decision":"block","reason":...}，原因同时写 stderr
  *   - 状态: ~/.atomcode/datalog/hook-state/files-<cwdhash>.json（会话->文件->时间戳）
+ *
+ * 兼容性：事件名 PascalCase/snake_case 均识别（Trae 的 PreToolUse / Stop 等）；
+ *         工具名通过 TOOL_ALIASES 归一（Trae 的 RunCommand/Edit/Write/Read 等），
+ *         可同时挂在 AtomCode 与 Trae 的 hooks 体系下。
  */
 
 const fs = require('fs');
@@ -51,18 +55,20 @@ function block(reason) {
 function readStdinJson(timeoutMs) {
   return new Promise((resolve) => {
     if (process.stdin.isTTY) return resolve(null);
-    let buf = '';
-    let done = false;
+    const chunks = [];          // 按 Buffer 收集，最后统一解码：避免 chunk 边界
+    let done = false;           // 切断多字节 UTF-8 字符（中文路径会被切成 U+FFFD）
     const timer = setTimeout(finish, timeoutMs);
     function finish() {
       if (done) return;
       done = true;
       clearTimeout(timer);
       let obj = null;
+      let buf = '';
+      try { buf = Buffer.concat(chunks).toString('utf8'); } catch (e) { buf = ''; }
       if (buf.trim()) { try { obj = JSON.parse(buf); } catch (e) { obj = null; } }
       resolve(obj);
     }
-    process.stdin.on('data', (d) => { buf += d.toString('utf8'); });
+    process.stdin.on('data', (d) => { chunks.push(d); });
     process.stdin.on('end', finish);
     process.stdin.on('close', finish);
     process.stdin.on('error', finish);
@@ -77,6 +83,7 @@ const EVENT_ALIASES = {
   posttoolusefailure: 'post_tool_use',
   sessionstart: 'session_start',
   sessionend: 'session_end',
+  stop: 'session_end',           // Trae 无 session_end，用 Stop（每次回复结束）近似
   userpromptsubmit: 'user_prompt_submit',
   notification: 'notification',
   pre_tool_use: 'pre_tool_use',
@@ -89,6 +96,22 @@ const EVENT_ALIASES = {
 function normEvent(e) {
   const key = String(e || '').toLowerCase().replace(/[_-]/g, '');
   return EVENT_ALIASES[key] || '';
+}
+
+/* 工具名归一：Trae / Claude Code 标准工具名 -> atomcode 内部名 */
+const TOOL_ALIASES = {
+  runcommand: 'bash',           // Trae 终端命令工具
+  edit: 'edit_file',
+  multiedit: 'edit_file',
+  write: 'write_file',
+  read: 'read_file',
+  searchreplace: 'search_replace',
+  notebookedit: 'edit_file',
+};
+
+function normTool(t) {
+  const key = String(t || '').toLowerCase().replace(/[_\s-]/g, '');
+  return TOOL_ALIASES[key] || String(t || '').toLowerCase();
 }
 
 /* ---------------- 状态（会话已知文件） ---------------- */
@@ -143,6 +166,13 @@ function readStatus(p, cwd, sid) {
   return Date.now() - s.files[p] < FRESH_MS ? 'fresh' : 'stale';
 }
 
+// 记录通道是否存活：状态文件存在说明本 cwd 至少成功写入过一次读取记录。
+// 通道死亡（文件从不存在）时，"未读取"门禁会拦掉一切编辑却无任何收益，
+// 按 hook.js 设计原则 fail-open 放行；一旦记录通道恢复，门禁自动重新生效。
+function recorderAlive(cwd) {
+  try { fs.accessSync(stateFileFor(cwd)); return true; } catch (e) { return false; }
+}
+
 function knownFileCount(cwd, sid) {
   const state = loadState(cwd);
   const s = state.sessions[sid];
@@ -153,7 +183,8 @@ function knownFileCount(cwd, sid) {
 
 function getFilePath(toolInput) {
   if (!toolInput || typeof toolInput !== 'object') return '';
-  return toolInput.file_path || toolInput.path || toolInput.target || '';
+  return toolInput.file_path || toolInput.path || toolInput.file
+    || toolInput.filepath || toolInput.target || '';
 }
 
 function normPath(p, cwd) {
@@ -250,6 +281,16 @@ function handlePre(tool, toolInput, cwd, sid) {
     return pass();
   }
 
+  // 读取类工具在 pre 阶段就记录"已读"。
+  // 根因修复：实测本宿主从不向 hook 派发 post_tool_use（真实会话的已读记录从未写入，
+  // 导致 edit/write 对任何文件都误报"未读取"）。宿主实证会派发 pre 事件（拦截即来自 pre），
+  // 故在 pre 记录；post 记录保留兜底（其他宿主可能只派发 post）。语义偏差仅为"请求读即算读"。
+  if (tool === 'read_file' || tool === 'read_symbol' || tool === 'list_symbols') {
+    const rp = normPath(getFilePath(toolInput), cwd);
+    if (rp) recordRead(rp, cwd, sid);
+    return pass();
+  }
+
   // edit_file / write_file / search_replace: 锁文件保护
   if (tool === 'edit_file' || tool === 'write_file' || tool === 'search_replace') {
     const p = normPath(getFilePath(toolInput), cwd);
@@ -269,6 +310,7 @@ function handlePre(tool, toolInput, cwd, sid) {
     if (st === 'stale') {
       return block('该文件上次读取已超过 4 小时（' + p + '），上下文可能陈旧：请重新 read_file 读取后再编辑。');
     }
+    if (!recorderAlive(cwd)) return pass(); // 记录通道失效时门禁无意义，fail-open
     return block('未读取该文件，禁止直接编辑：请先用 read_file 读取 ' + p + '，再进行 edit_file。');
   }
 
@@ -281,6 +323,7 @@ function handlePre(tool, toolInput, cwd, sid) {
       if (st === 'stale') {
         return block('目标文件已存在且上次读取超过 4 小时（' + p + '）：请重新 read_file 读取后再覆盖。');
       }
+      if (!recorderAlive(cwd)) return pass(); // 记录通道失效时门禁无意义，fail-open
       return block('目标文件已存在且本会话未读取（' + p + '）：如需覆盖请先 read_file 读取；如属新建文件，请检查路径是否拼错。');
     }
     return pass(); // 新建文件放行
@@ -328,9 +371,9 @@ function handleSessionEnd(cwd, sid) {
   const event = normEvent(
     process.env.ATOMCODE_HOOK_EVENT || (stdinObj && stdinObj.hook_event_name) || ''
   );
-  const tool = String(
+  const tool = normTool(
     process.env.ATOMCODE_TOOL_NAME || (stdinObj && stdinObj.tool_name) || ''
-  ).toLowerCase();
+  );
 
   let toolInput = (stdinObj && stdinObj.tool_input) || {};
   if ((!toolInput || typeof toolInput !== 'object' || !Object.keys(toolInput).length)
@@ -344,6 +387,17 @@ function handleSessionEnd(cwd, sid) {
   const cwd = (stdinObj && stdinObj.cwd) || process.cwd();
   const sid = (stdinObj && stdinObj.session_id)
     || process.env.ATOMCODE_SESSION_ID || 'default';
+
+  // TEMP-DEBUG: 记录每个到达 hook 的事件（取证用：rawEvent 可诊断宿主事件命名/派发范围）
+  try {
+    fs.appendFileSync(path.join(STATE_DIR, '..', 'hook-events.log'),
+      JSON.stringify({ ts: Date.now(),
+        rawEvent: String(process.env.ATOMCODE_HOOK_EVENT
+          || (stdinObj && stdinObj.hook_event_name) || ''),
+        event, tool, sid, hasStdin: !!stdinObj,
+        hasInput: !!(toolInput && Object.keys(toolInput).length),
+        fp: getFilePath(toolInput) }) + '\n');
+  } catch (e) {}
 
   switch (event) {
     case 'pre_tool_use': return handlePre(tool, toolInput, cwd, sid);
