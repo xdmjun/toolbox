@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * AtomCode 生命周期 hook —— 分层驾驭的确定性兜底层
+ * Agent 生命周期 hook —— 分层驾驭的确定性兜底层
  *
  * 设计原则（道 × Harness）：
  *   - 只拦截"零合法用途"的操作（硬红线，战略层刚性约束）
@@ -21,9 +21,9 @@
  *   - stdout: 放行 = 静默退出 0；拦截 = 单行 JSON {"action":"block","decision":"block","reason":...}，原因同时写 stderr
  *   - 状态: ~/.atomcode/datalog/hook-state/files-<cwdhash>.json（会话->文件->时间戳）
  *
- * 兼容性：事件名 PascalCase/snake_case 均识别（Trae 的 PreToolUse / Stop 等）；
- *         工具名通过 TOOL_ALIASES 归一（Trae 的 RunCommand/Edit/Write/Read 等），
- *         可同时挂在 AtomCode 与 Trae 的 hooks 体系下。
+ * 兼容性：事件名 PascalCase/snake_case 均识别（部分宿主的 PreToolUse / Stop 等）；
+ *         工具名通过 TOOL_ALIASES 归一（部分宿主的 RunCommand/Edit/Write/Read 等），
+ *         可挂在不同宿主的 hooks 体系下。
  */
 
 const fs = require('fs');
@@ -32,6 +32,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
+// 状态落盘位置优先用 ATOMCODE_HOME（本机在 E 盘），避免写满 C 盘
 const AC_HOME = process.env.ATOMCODE_HOME || path.join(os.homedir(), '.atomcode');
 const STATE_DIR = path.join(AC_HOME, 'datalog', 'hook-state');
 const SESSION_LOG = path.join(AC_HOME, 'datalog', 'hook-sessions.log');
@@ -82,7 +83,7 @@ const EVENT_ALIASES = {
   posttoolusefailure: 'post_tool_use',
   sessionstart: 'session_start',
   sessionend: 'session_end',
-  stop: 'session_end',           // Trae 无 session_end，用 Stop（每次回复结束）近似
+  stop: 'session_end',           // 部分宿主无 session_end，用 Stop（每次回复结束）近似
   userpromptsubmit: 'user_prompt_submit',
   notification: 'notification',
   pre_tool_use: 'pre_tool_use',
@@ -97,15 +98,20 @@ function normEvent(e) {
   return EVENT_ALIASES[key] || '';
 }
 
-/* 工具名归一：Trae / Claude Code 标准工具名 -> atomcode 内部名 */
+/* 工具名归一：各宿主标准工具名 -> agent 内部名 */
 const TOOL_ALIASES = {
-  runcommand: 'bash',           // Trae 终端命令工具
+  runcommand: 'bash',           // 部分宿主的终端命令工具
   edit: 'edit_file',
   multiedit: 'edit_file',
-  write: 'write_file',
-  read: 'read_file',
-  searchreplace: 'search_replace',
   notebookedit: 'edit_file',
+  editfile: 'edit_file',        // 部分宿主以 PascalCase 上报工具名（如 EditFile）
+  write: 'write_file',
+  writefile: 'write_file',      // WriteFile
+  read: 'read_file',
+  readfile: 'read_file',        // 部分宿主以 PascalCase 上报此名
+  readsymbol: 'read_symbol',
+  listsymbols: 'list_symbols',
+  searchreplace: 'search_replace',
 };
 
 function normTool(t) {
@@ -305,6 +311,14 @@ function handlePre(tool, toolInput, cwd, sid) {
     }
   }
 
+  // 读前预记录：本宿主 PostToolUse 不带 tool_input（实测 2026-12-10），
+  // 读取记录改在 pre 阶段完成；post 的 track-reads 保留兼容带 tool_input 的宿主
+  const PRE_READS = { read_file: 1, read_symbol: 1, list_symbols: 1 };
+  if (PRE_READS[tool]) {
+    const rp = normPath(getFilePath(toolInput), cwd);
+    if (rp) recordRead(rp, cwd, sid);
+    return pass();
+  }
   if (tool === 'edit_file') {
     const p = normPath(getFilePath(toolInput), cwd);
     if (!p) return pass();
@@ -343,7 +357,7 @@ function handlePost(tool, toolInput, cwd, sid) {
 }
 
 function handleSessionStart() {
-  const text = '【harness 守护层】① 危险命令拦截（rm -rf 根目录/磁盘、格式化、force push 保护分支、DROP DATABASE、fork bomb、shutdown）生效中。② 编辑前已读校验（guard-pre-tool）已禁用（read 追踪 hook 失效，待修复）。③ git 级破坏操作走审批流程。';
+  const text = '【harness 守护层】① 危险命令拦截（rm -rf 根目录/磁盘、格式化、force push 保护分支、DROP DATABASE、fork bomb、shutdown）生效中。② 编辑前已读校验（guard-pre-tool）生效中：edit/write 前要求目标文件本会话已 read_file 读取（读取记录在工具调用前完成，4 小时新鲜期）。③ git 级破坏操作走审批流程。';
   try { process.stdout.write(text + '\n'); } catch (e) {}
   process.exit(0);
 }
