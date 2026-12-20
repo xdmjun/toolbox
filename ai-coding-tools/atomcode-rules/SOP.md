@@ -117,7 +117,14 @@ echo '{"hook_event_name":"pre_tool_use","tool_name":"bash","tool_input":{"comman
 ```
 ai-coding-tools/atomcode-rules/          # 本目录（toolbox 仓库托管）
 ├── setup-atomcode-rules.sh              # 一键部署（复制文件而非 heredoc 生成大文件）
-├── ATOMCODE.md                          # 全局规则（Bug 工作流 + 禁止事项 + Git 规范）
+├── ATOMCODE.md                          # 地图入口（全局硬约束 + 路由表，~60 行）
+├── rules/                               # 主题文档（按需读取，部署到 ~/.atomcode/rules/）
+│   ├── bug-workflow.md                  # Bug 信号分级工作流
+│   ├── routing-decisions.md             # JEV 校准 + Skill 仲裁
+│   ├── model-routing.md                 # 模型与配额路由
+│   ├── investigation.md                 # 调研与验证纪律
+│   ├── pr-ci.md                        # PR / CI 纪律
+│   └── git.md                          # Git 协作规范
 ├── hooks.json                           # 6 条钩子注册
 ├── hook.js                              # harness 主钩子（单入口）
 ├── danger-guard.sh                      # bash 模式兜底（无 node 环境时仍生效）
@@ -127,6 +134,7 @@ ai-coding-tools/atomcode-rules/          # 本目录（toolbox 仓库托管）
 
 ~/.atomcode/                             # 部署目标
 ├── ATOMCODE.md
+├── rules/                              # 主题文档
 ├── hooks.json
 └── hooks/
     ├── hook.js
