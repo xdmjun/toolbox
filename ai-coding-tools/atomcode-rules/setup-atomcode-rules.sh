@@ -26,93 +26,27 @@ else
     echo "WARN: 未找到 rules/ 目录，主题文档未部署（入口路由表将失效）" >&2
 fi
 
-# ─── 文件 2: hooks.json ─────────────────────────────────────────
-echo "[3/4] 写入 hooks.json ..."
-cat > "${ATOMCODE_DIR}/hooks.json" << HOOKS_EOF
-{
-  "hooks": {
-    "knowledge-flag-search": {
-      "event": "pre_tool_use",
-      "matcher": "mcp__dao-distill-mcp__search_vault|mcp__dao-distill-mcp__read_note|mcp__dao-distill-mcp__vault_structure",
-      "command": "bash \"\${HOME}/.atomcode/hooks/flag-searcher.sh\"",
-      "timeout_ms": 1000
-    },
-    "knowledge-check-before-write": {
-      "event": "pre_tool_use",
-      "matcher": "edit_file|write_file",
-      "command": "bash \"\${HOME}/.atomcode/hooks/knowledge-enforcer.sh\"",
-      "timeout_ms": 5000
-    },
-    "dangerous-command-guard": {
-      "event": "pre_tool_use",
-      "matcher": "bash",
-      "command": "bash \"\${HOME}/.atomcode/hooks/danger-guard.sh\"",
-      "timeout_ms": 3000
-    }
-  }
-}
-HOOKS_EOF
-
-# ─── 文件 3: flag-searcher.sh ─────────────────────────────────
-echo "[4/4] 写入 hooks/ 脚本 ..."
-cat > "${HOOKS_DIR}/flag-searcher.sh" << 'SCRIPT_EOF'
-#!/usr/bin/env bash
-FLAG_FILE="${TMPDIR:-/tmp}/atomcode_kb_$(whoami).flag"
-touch "$FLAG_FILE"
-echo '{"action":"allow"}'
-exit 0
-SCRIPT_EOF
-
-# ─── 文件 4: knowledge-enforcer.sh ───────────────────────────
-cat > "${HOOKS_DIR}/knowledge-enforcer.sh" << 'SCRIPT_EOF'
-#!/usr/bin/env bash
-FLAG_FILE="${TMPDIR:-/tmp}/atomcode_kb_$(whoami).flag"
-if [ -f "$FLAG_FILE" ]; then
-    echo '{"action":"allow"}'
-    exit 0
-fi
-TOOL_NAME="${ATOMCODE_TOOL_NAME:-unknown}"
-cat <<EOF
-{"action":"block","reason":"⚠️ 检测到您正在修改代码（${TOOL_NAME}），但当前会话尚未查询过知识库。请先通过 dao-distill-mcp 的 search_vault 搜索相关经验，然后再执行修改。"}
-EOF
-exit 0
-SCRIPT_EOF
-
-# ─── 文件 5: danger-guard.sh ─────────────────────────────────
-cat > "${HOOKS_DIR}/danger-guard.sh" << 'SCRIPT_EOF'
-#!/usr/bin/env bash
-CONTEXT="${ATOMCODE_HOOK_CONTEXT:-}"
-DANGER_PATTERNS=(
-    'rm -rf'
-    'rm -r -f'
-    'rm --recursive'
-    'git reset --hard'
-    'git checkout .'
-    'git checkout -- '
-    'git clean -f'
-    'git clean -fd'
-    'git restore .'
-    'del /F /S'
-    'rd /s /q'
-    'rmdir /s /q'
-    'dd if='
-)
-for pattern in "${DANGER_PATTERNS[@]}"; do
-    if echo "$CONTEXT" | grep -qiF "$pattern"; then
-        cat <<EOF
-{"action":"block","reason":"⛔ 危险操作被拦截：${pattern} 可能造成数据丢失，请用户确认后再执行。"}
-EOF
-        exit 0
+# ─── 文件 2~5: hooks.json + hooks/ 脚本（复制仓库真源，不内联） ──
+echo "[3/4] 复制 hooks.json + hooks/ 脚本 ..."
+for f in hooks.json hook.js evidence-guard.js danger-guard.sh; do
+    if [ -f "${SCRIPT_DIR}/${f}" ]; then
+        if [ "${f}" = "hooks.json" ]; then
+            cp "${SCRIPT_DIR}/${f}" "${ATOMCODE_DIR}/hooks.json"
+        else
+            cp "${SCRIPT_DIR}/${f}" "${HOOKS_DIR}/${f}"
+        fi
+    else
+        echo "WARN: 未找到 ${SCRIPT_DIR}/${f}，已跳过" >&2
     fi
 done
-echo '{"action":"allow"}'
-exit 0
-SCRIPT_EOF
+
+# ─── 旧三件套（flag-searcher / knowledge-enforcer）：仅当本目录存在时复制 ──
+for f in flag-searcher.sh knowledge-enforcer.sh; do
+    [ -f "${SCRIPT_DIR}/${f}" ] && cp "${SCRIPT_DIR}/${f}" "${HOOKS_DIR}/${f}"
+done
 
 # ─── 设置可执行权限（macOS/Linux） ────────────────────────────
-chmod +x "${HOOKS_DIR}/flag-searcher.sh" \
-         "${HOOKS_DIR}/knowledge-enforcer.sh" \
-         "${HOOKS_DIR}/danger-guard.sh" 2>/dev/null || true
+chmod +x "${HOOKS_DIR}"/*.sh 2>/dev/null || true
 
 # ─── 完成 ──────────────────────────────────────────────────────
 echo ""

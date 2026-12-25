@@ -49,6 +49,12 @@
       "event": "session_end",
       "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
       "timeout_ms": 8000
+    },
+    "track-pre-reads": {
+      "event": "pre_tool_use",
+      "matcher": "read_file|read_symbol|list_symbols",
+      "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
+      "timeout_ms": 8000
     }
   }
 }

@@ -35,98 +35,26 @@ if (Test-Path $rulesSrc) {
     Write-Warning "未找到 rules/ 目录，主题文档未部署（入口路由表将失效）"
 }
 
-# ─── 文件 2: hooks.json ────────────────────────────────────────
-Write-Host '[3/4] 写入 hooks.json ...' -ForegroundColor Cyan
-@'
-{
-  "hooks": {
-    "knowledge-flag-search": {
-      "event": "pre_tool_use",
-      "matcher": "mcp__dao-distill-mcp__search_vault|mcp__dao-distill-mcp__read_note|mcp__dao-distill-mcp__vault_structure",
-      "command": "powershell -NoProfile -File \"$env:USERPROFILE\\.atomcode\\hooks\\flag-searcher.ps1\"",
-      "timeout_ms": 1000
-    },
-    "knowledge-check-before-write": {
-      "event": "pre_tool_use",
-      "matcher": "edit_file|write_file",
-      "command": "powershell -NoProfile -File \"$env:USERPROFILE\\.atomcode\\hooks\\knowledge-enforcer.ps1\"",
-      "timeout_ms": 5000
-    },
-    "dangerous-command-guard": {
-      "event": "pre_tool_use",
-      "matcher": "bash",
-      "command": "powershell -NoProfile -File \"$env:USERPROFILE\\.atomcode\\hooks\\danger-guard.ps1\"",
-      "timeout_ms": 3000
-    }
-  }
-}
-'@ | Set-Content -Path "$atomcodeDir\hooks.json" -Encoding UTF8
-
-# ─── 文件 3: flag-searcher.ps1 ─────────────────────────────────
-Write-Host '[4/4] 写入 hooks/ 脚本 ...' -ForegroundColor Cyan
-@'
-param()
-
-$flagFile = [System.IO.Path]::Combine($env:TEMP, "atomcode_kb_$pid.flag")
-$null > $flagFile
-Write-Output '{"action":"allow"}'
-exit 0
-'@ | Set-Content -Path "$hooksDir\flag-searcher.ps1" -Encoding UTF8
-
-# ─── 文件 4: knowledge-enforcer.ps1 ───────────────────────────
-@'
-param()
-
-$flagFile = [System.IO.Path]::Combine($env:TEMP, "atomcode_kb_$pid.flag")
-
-if (Test-Path $flagFile) {
-    Write-Output '{"action":"allow"}'
-    exit 0
-}
-
-$toolName = $env:ATOMCODE_TOOL_NAME
-Write-Output @"
-{"action":"block","reason":"⚠️ 检测到您正在修改代码（$toolName），但当前会话尚未查询过知识库。请先通过 dao-distill-mcp 的 search_vault 搜索相关经验，然后再执行修改。"}
-"@
-exit 0
-'@ | Set-Content -Path "$hooksDir\knowledge-enforcer.ps1" -Encoding UTF8
-
-# ─── 文件 5: danger-guard.ps1 ─────────────────────────────────
-@'
-param()
-
-$context = $env:ATOMCODE_HOOK_CONTEXT
-
-$dangerPatterns = @(
-    'rm -rf',
-    'rm -r -f',
-    'rm --recursive',
-    'git reset --hard',
-    'git checkout \.',
-    'git checkout -- ',
-    'git clean -f',
-    'git clean -fd',
-    'git restore \.',
-    'del /F /S',
-    'rd /s /q',
-    'rmdir /s /q',
-    'format ',
-    'dd if=',
-    '> /dev/sd'
-)
-
-foreach ($pattern in $dangerPatterns) {
-    if ($context -match [regex]::Escape($pattern)) {
-        Write-Output @"
-{"action":"block","reason":"⛔ 危险操作被拦截：`"$pattern`" 可能造成数据丢失，请用户确认后再执行。"}
-"@
-        exit 0
+# ─── 文件 2~5: hooks.json + hooks/ 脚本（复制仓库真源，不内联） ──
+Write-Host '[3/4] 复制 hooks.json + hooks/ 脚本 ...' -ForegroundColor Cyan
+foreach ($f in @('hooks.json', 'hook.js', 'evidence-guard.js', 'danger-guard.ps1')) {
+    $src = Join-Path $srcDir $f
+    if (Test-Path $src) {
+        if ($f -eq 'hooks.json') {
+            Copy-Item -Path $src -Destination "$atomcodeDir\hooks.json" -Force
+        } else {
+            Copy-Item -Path $src -Destination "$hooksDir\$f" -Force
+        }
+    } else {
+        Write-Warning "未找到 $src，已跳过"
     }
 }
 
-Write-Output '{"action":"allow"}'
-exit 0
-'@ | Set-Content -Path "$hooksDir\danger-guard.ps1" -Encoding UTF8
+# ─── 旧三件套（flag-searcher / knowledge-enforcer）：仅当本目录存在时复制 ──
+foreach ($f in @('flag-searcher.ps1', 'knowledge-enforcer.ps1')) {
+    $src = Join-Path $srcDir $f
+    if (Test-Path $src) { Copy-Item -Path $src -Destination "$hooksDir\$f" -Force }
+}
 
 # ─── 完成 ──────────────────────────────────────────────────────
 Write-Host ''
