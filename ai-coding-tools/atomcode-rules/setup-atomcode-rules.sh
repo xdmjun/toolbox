@@ -28,7 +28,7 @@ fi
 
 # ─── 文件 2~5: hooks.json + hooks/ 脚本（复制仓库真源，不内联） ──
 echo "[3/4] 复制 hooks.json + hooks/ 脚本 ..."
-for f in hooks.json hook.js evidence-guard.js danger-guard.sh; do
+for f in hooks.json hook.js evidence-guard.js danger-guard.sh danger-guard.ps1; do
     if [ -f "${SCRIPT_DIR}/${f}" ]; then
         if [ "${f}" = "hooks.json" ]; then
             cp "${SCRIPT_DIR}/${f}" "${ATOMCODE_DIR}/hooks.json"

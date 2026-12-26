@@ -83,7 +83,9 @@ const EVENT_ALIASES = {
   posttoolusefailure: 'post_tool_use',
   sessionstart: 'session_start',
   sessionend: 'session_end',
-  stop: 'session_end',           // 部分宿主无 session_end，用 Stop（每次回复结束）近似
+  stop: 'stop',                 // 独立 stop 事件：调试残留审计（Task 3）；无 session_end 的宿主由此兜底日志
+  precompact: 'pre_compact',
+  pre_compact: 'pre_compact',
   userpromptsubmit: 'user_prompt_submit',
   notification: 'notification',
   pre_tool_use: 'pre_tool_use',
@@ -156,27 +158,47 @@ function prune(state, now) {
     const files = s.files || {};
     const keys = Object.keys(files);
     if (keys.length > MAX_FILES) {
-      keys.sort((a, b) => files[a] - files[b]);
+      const ts = (v) => (typeof v === 'number' ? v : (v && v.t) || 0);
+      keys.sort((a, b) => ts(files[a]) - ts(files[b]));
       for (const k of keys.slice(0, keys.length - MAX_FILES)) delete files[k];
     }
   }
 }
 
-function recordRead(p, cwd, sid) {
+function recordEvent(p, cwd, sid, op) {
   const now = Date.now();
   const state = loadState(cwd);
   if (!state.sessions[sid]) state.sessions[sid] = { created: now, files: {} };
-  state.sessions[sid].files[p] = now;
+  state.sessions[sid].files[p] = { t: now, op: op };
   prune(state, now);
   saveState(cwd, state);
 }
 
-// 返回 'fresh' | 'stale' | null(未读)
+// 返回 'fresh' | 'stale' | null(未读)；只认读操作的时间戳，写操作不干扰读判定
 function readStatus(p, cwd, sid) {
   const state = loadState(cwd);
   const s = state.sessions[sid];
-  if (!s || !s.files || !s.files[p]) return null;
-  return Date.now() - s.files[p] < FRESH_MS ? 'fresh' : 'stale';
+  const entry = s && s.files ? s.files[p] : null;
+  if (!entry) return null;
+  // 旧格式（纯时间戳数字）视作 read；新格式只认 op === 'read'
+  const op = typeof entry === 'number' ? 'read' : entry.op;
+  if (op !== 'read') return null; // 写操作不算"已读"，防止 read→edit→edit 绕过守卫
+  const t = typeof entry === 'number' ? entry : entry.t;
+  return Date.now() - t < FRESH_MS ? 'fresh' : 'stale';
+}
+
+// 本会话被写入/编辑过的文件路径（供 stop 审计用）
+// 只认 post 阶段确认过的写操作，排除 pre 阶段的 pending 假阳性
+function writtenFiles(cwd, sid) {
+  const state = loadState(cwd);
+  const s = state.sessions[sid];
+  if (!s || !s.files) return [];
+  const WRITES = { edit_file: 1, write_file: 1, search_replace: 1 };
+  return Object.keys(s.files).filter((p) => {
+    const e = s.files[p];
+    const op = typeof e === 'number' ? 'read' : e.op;
+    return WRITES[op];
+  });
 }
 
 function knownFileCount(cwd, sid) {
@@ -316,14 +338,14 @@ function handlePre(tool, toolInput, cwd, sid) {
   const PRE_READS = { read_file: 1, read_symbol: 1, list_symbols: 1 };
   if (PRE_READS[tool]) {
     const rp = normPath(getFilePath(toolInput), cwd);
-    if (rp) recordRead(rp, cwd, sid);
+    if (rp) recordEvent(rp, cwd, sid, 'read');
     return pass();
   }
   if (tool === 'edit_file') {
     const p = normPath(getFilePath(toolInput), cwd);
     if (!p) return pass();
     const st = readStatus(p, cwd, sid);
-    if (st === 'fresh') return pass();
+    if (st === 'fresh') { recordEvent(p, cwd, sid, 'edit_file'); return pass(); }
     if (st === 'stale') {
       return block('该文件上次读取已超过 4 小时（' + p + '），上下文可能陈旧：请重新 read_file 读取后再编辑。');
     }
@@ -335,12 +357,13 @@ function handlePre(tool, toolInput, cwd, sid) {
     if (!p) return pass();
     if (fs.existsSync(p)) {
       const st = readStatus(p, cwd, sid);
-      if (st === 'fresh') return pass();
+      if (st === 'fresh') { recordEvent(p, cwd, sid, 'write_file'); return pass(); }
       if (st === 'stale') {
         return block('目标文件已存在且上次读取超过 4 小时（' + p + '）：请重新 read_file 读取后再覆盖。');
       }
       return block('目标文件已存在且本会话未读取（' + p + '）：如需覆盖请先 read_file 读取；如属新建文件，请检查路径是否拼错。');
     }
+    recordEvent(p, cwd, sid, 'write_file');
     return pass(); // 新建文件放行
   }
 
@@ -348,11 +371,11 @@ function handlePre(tool, toolInput, cwd, sid) {
 }
 
 function handlePost(tool, toolInput, cwd, sid) {
-  const TRACK = { read_file: 1, read_symbol: 1, list_symbols: 1, write_file: 1 };
+  const TRACK = { read_file: 1, read_symbol: 1, list_symbols: 1, write_file: 1, edit_file: 1, search_replace: 1 };
   if (!TRACK[tool]) return pass();
   const p = normPath(getFilePath(toolInput), cwd);
   if (!p) return pass();
-  recordRead(p, cwd, sid);
+  recordEvent(p, cwd, sid, tool);
   return pass();
 }
 
@@ -377,16 +400,118 @@ function handleSessionEnd(cwd, sid) {
   process.exit(0);
 }
 
+/* ---------------- stop 事件：调试残留审计（只 warn 不 block，防续写循环） ---------------- */
+
+const AUDIT_EXTS = /\.(js|jsx|ts|tsx|mjs|cjs|py|rs|go)$/i;
+const DEBUG_PATTERNS = [
+  { re: /\bconsole\.log\s*\(/, ext: /\.(js|jsx|ts|tsx|mjs|cjs)$/i, label: 'console.log' },
+  { re: /^\s*dbg!\s*[(!]/m, ext: /\.rs$/i, label: 'dbg!' },
+  { re: /^\s*print\s*\(/m, ext: /\.py$/i, label: 'print()' },
+  { re: /^\s*debugger\s*;?\s*$/m, ext: /\.(js|jsx|ts|tsx)$/i, label: 'debugger' },
+];
+
+// 定位该项目最近活跃的会话 ID（供手动触发的 stop 审计回退：agent/用户不知道真实 session_id）
+function newestSessionSid(state) {
+  let best = null;
+  let bestT = -1;
+  for (const [sid, s] of Object.entries(state.sessions || {})) {
+    let t = s.created || 0;
+    for (const v of Object.values(s.files || {})) {
+      t = Math.max(t, typeof v === 'number' ? v : (v.t || 0));
+    }
+    if (t > bestT) { bestT = t; best = sid; }
+  }
+  return best;
+}
+
+function handleStop(cwd, sid) {
+  let hits = [];
+  if (process.env.ATOMCODE_STOP_AUDIT === '1') {
+    let files = writtenFiles(cwd, sid);
+    // 回退：传入的 sid 无写入记录（手动触发时不知道真实 session_id）→ 审计该项目最近活跃会话
+    if (!files.length) {
+      const state = loadState(cwd);
+      const newest = newestSessionSid(state);
+      if (newest && newest !== sid) files = writtenFiles(cwd, newest);
+    }
+    for (const f of files) {
+      if (hits.length >= 20 || !AUDIT_EXTS.test(f)) continue;
+      // 跳过 search_replace：差量替换只改一小段，全文审计必然误报（文件里本就存在的 console.log 等）
+      const state = loadState(cwd);
+      const s = state.sessions[sid];
+      let entry = (s && s.files) ? s.files[f] : null;
+      if (!entry) {
+        // sid 是手动触发伪造的：条目在真实会话名下，全状态里找
+        for (const sess of Object.values(state.sessions || {})) {
+          const e2 = sess.files ? sess.files[f] : null;
+          if (e2) { entry = e2; break; }
+        }
+      }
+      const op = typeof entry === 'number' ? 'read' : (entry && entry.op);
+      if (op === 'search_replace') continue;
+      let content;
+      try { content = fs.readFileSync(f, 'utf8'); } catch (e) { continue; } // 二进制/读失败跳过
+      for (const pat of DEBUG_PATTERNS) {
+        if (!pat.ext.test(f)) continue;
+        if (pat.re.test(content)) { hits.push(pat.label + ' @ ' + f); break; } // 每文件最多报一次
+      }
+    }
+    if (hits.length) {
+      const msg = '[stop-audit] 本会话修改的文件中检测到调试残留（全局红线：禁止提交调试代码）：'
+        + hits.join('；');
+      try { process.stderr.write(msg + '\n'); } catch (e) {}
+    }
+  }
+  // 会话活动落盘（无原生 session_end 的宿主由此兜底）
+  try {
+    fs.mkdirSync(path.dirname(SESSION_LOG), { recursive: true });
+    fs.appendFileSync(SESSION_LOG, JSON.stringify({
+      ts: new Date().toISOString(), event: 'stop', cwd: cwd,
+      session_id: sid, known_files: knownFileCount(cwd, sid), audit_hits: hits.length,
+    }) + '\n');
+  } catch (e) { /* 落盘失败不影响退出 */ }
+  process.exit(0);
+}
+
+/* ---------------- pre_compact：压缩前 checkpoint（借鉴 ECC PreCompact） ---------------- */
+
+function handlePreCompact(cwd, sid) {
+  try {
+    const state = loadState(cwd);
+    const s = state.sessions[sid];
+    const files = (s && s.files) ? s.files : {};
+    const out = { ts: new Date().toISOString(), cwd: cwd, session_id: sid, files: files };
+    const dir = STATE_DIR;
+    fs.mkdirSync(dir, { recursive: true });
+    // 文件名含时间戳：同会话多次压缩不互相覆盖，字典序≈时间序
+    const ts = Date.now();
+    const f = path.join(dir, 'checkpoint-' + ts + '-' + String(sid).replace(/[^\w.-]/g, '_') + '.json');
+    const tmp = f + '.tmp.' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(out));
+    fs.renameSync(tmp, f);
+    // 只保留最近 10 份 checkpoint，按 mtime 排序（防无限膨胀）
+    const all = fs.readdirSync(dir).filter((n) => n.startsWith('checkpoint-') && n.endsWith('.json'))
+      .map((n) => ({ n, m: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .sort((a, b) => b.m - a.m).slice(10);
+    for (const { n } of all) { try { fs.unlinkSync(path.join(dir, n)); } catch (e) {} }
+  } catch (e) { /* checkpoint 失败不影响压缩 */ }
+  process.exit(0);
+}
+
 /* ---------------- main ---------------- */
+
+// 提升 event/tool 到 IIFE 外作用域，供 .catch fail-safe 复用（stdin-only 宿主下环境变量为空）
+let curEvent = '';
+let curTool = '';
 
 (async () => {
   let stdinObj = null;
   try { stdinObj = await readStdinJson(300); } catch (e) { stdinObj = null; }
 
-  const event = normEvent(
+  curEvent = normEvent(
     process.env.ATOMCODE_HOOK_EVENT || (stdinObj && stdinObj.hook_event_name) || ''
   );
-  const tool = normTool(
+  curTool = normTool(
     process.env.ATOMCODE_TOOL_NAME || (stdinObj && stdinObj.tool_name) || ''
   );
 
@@ -403,14 +528,39 @@ function handleSessionEnd(cwd, sid) {
   const sid = (stdinObj && stdinObj.session_id)
     || process.env.ATOMCODE_SESSION_ID || 'default';
 
-  switch (event) {
-    case 'pre_tool_use': return handlePre(tool, toolInput, cwd, sid);
-    case 'post_tool_use': return handlePost(tool, toolInput, cwd, sid);
+  switch (curEvent) {
+    case 'pre_tool_use': return handlePre(curTool, toolInput, cwd, sid);
+    case 'post_tool_use': return handlePost(curTool, toolInput, cwd, sid);
     case 'session_start': return handleSessionStart();
     case 'session_end': return handleSessionEnd(cwd, sid);
+    case 'stop': return handleStop(cwd, sid);
+    case 'pre_compact': return handlePreCompact(cwd, sid);
     default: return pass();
   }
 })().catch((e) => {
+  // 红线事件 fail-safe：危险命令/锁文件护栏崩溃时宁可拦下（借鉴 Claude Code onFailure:"block"）；
+  // 其余事件维持 fail-open，绝不阻塞会话。
+  // 事件/工具名优先用主流程已解析值（stdin-only 宿主下环境变量为空），再回退环境变量。
+  const ev = curEvent || normEvent(process.env.ATOMCODE_HOOK_EVENT || '');
+  let tool2 = curTool;
+  if (!tool2) {
+    try {
+      const raw = process.env.ATOMCODE_HOOK_CONTEXT || '';
+      if (raw) tool2 = normTool(JSON.parse(raw).tool_name || '');
+    } catch (e2) {}
+  }
+  const REDLINE = new Set(['pre_tool_use']);
+  const isRedline = REDLINE.has(ev) &&
+    (tool2 === 'bash' || tool2 === 'edit_file' || tool2 === 'write_file' || tool2 === 'search_replace');
   try { process.stderr.write('hook.js error: ' + (e && e.message) + '\n'); } catch (err) {}
-  process.exit(0); // fail-open
+  if (isRedline) {
+    try {
+      process.stdout.write(JSON.stringify({
+        action: 'block', decision: 'block',
+        reason: '安全护栏脚本自身异常（' + (e && e.message) + '），按 fail-safe 策略拦截本次操作。请重试或检查 ~/.atomcode/hooks/hook.js。',
+      }) + '\n');
+    } catch (err) {}
+    process.exit(2);
+  }
+  process.exit(0); // 非红线：fail-open
 });

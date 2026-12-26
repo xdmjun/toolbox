@@ -55,6 +55,16 @@
       "matcher": "read_file|read_symbol|list_symbols",
       "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
       "timeout_ms": 8000
+    },
+    "stop-audit": {
+      "event": "stop",
+      "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
+      "timeout_ms": 8000
+    },
+    "pre-compact-checkpoint": {
+      "event": "pre_compact",
+      "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
+      "timeout_ms": 5000
     }
   }
 }

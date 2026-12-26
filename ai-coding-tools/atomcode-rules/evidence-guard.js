@@ -59,6 +59,14 @@ const GUI = '【取证铁律】对用户环境/外部事实的断言必须有证
   '4) 被用户指出「你确认过吗/你猜的吧」时，如实承认未验证，立即去取证，不辩解。\n' +
   '5) 目标定位以用户原话为准：用户提到的模块/文件/主题名词是唯一定位依据；搜索结果只是线索，与原话冲突时以原话为准。对涉及用户口语指代文件/笔记的修改，动手前先复述目标（「你指的是 XX 文件吗」）确认。';
 
+const GUI_COMPACT = '【取证铁律·精简】断言用户环境/外部事实必须有证据：读过的再说、查过的再讲；'
+  + '「应该是/大概是」一律视为未验证——去查或标注不确定；目标定位以用户原话为准。\n';
+
+function currentMode() {
+  const m = String(process.env.ATOMCODE_EVIDENCE_MODE || 'full').toLowerCase();
+  return ['full', 'compact', 'off'].includes(m) ? m : 'full';
+}
+
 // --- 信号索引匹配（§5 双通道） ---
 
 const isCjk = c => c >= '\u4E00' && c <= '\u9FFF';
@@ -168,12 +176,25 @@ let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => (buf += d));
 process.stdin.on('end', () => {
-  let out = TIME() + '\n' + GUI;
-  try {
-    out += signalContext(buf);
-  } catch (e) { /* 信号注入失败不影响铁律注入 */ }
+  const mode = currentMode();
+  let out = TIME() + '\n';
+  if (mode === 'full') out += GUI;
+  else if (mode === 'compact') out += GUI_COMPACT;
+  // off：不注入铁律，仅保留时间行（全局日期重置规则）
+  if (mode !== 'off') {
+    try {
+      out += signalContext(buf);
+    } catch (e) { /* 信号注入失败不影响铁律注入 */ }
+  }
   process.stdout.write(out + '\n');
   process.exit(0);
 });
 // stdin 异常也照样注入，fail-open
-setTimeout(() => { const out = TIME() + '\n' + GUI; process.stdout.write(out + '\n'); process.exit(0); }, 500).unref();
+setTimeout(() => {
+  const mode = currentMode();
+  let out = TIME() + '\n';
+  if (mode === 'full') out += GUI;
+  else if (mode === 'compact') out += GUI_COMPACT;
+  process.stdout.write(out + '\n');
+  process.exit(0);
+}, 500).unref();
