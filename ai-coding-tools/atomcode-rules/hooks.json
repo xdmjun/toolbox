@@ -8,6 +8,7 @@
     },
     "guard-pre-tool": {
       "event": "pre_tool_use",
+      "matcher": "edit_file|write_file|search_replace",
       "command": "node \"$HOME/.atomcode/hooks/hook.js\"",
       "timeout_ms": 8000
     },
@@ -38,7 +39,7 @@
     "evidence-guard-prompt": {
       "event": "user_prompt_submit",
       "command": "node \"$HOME/.atomcode/hooks/evidence-guard.js\"",
-      "timeout_ms": 3000
+      "timeout_ms": 8000
     },
     "session-start-context": {
       "event": "session_start",
