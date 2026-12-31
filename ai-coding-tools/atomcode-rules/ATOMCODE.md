@@ -73,10 +73,13 @@
 
 ## 路由表（按需读主题文档，不通读）
 
+> 主题文档位于规则home 的 `rules/` 目录（`${ATOMCODE_HOME:-~/.atomcode}/rules/`），在任何会话工作区之外——read_file/glob 等文件工具会被宿主 world-root 沙箱硬性拒绝（`is outside the world's root`）。**允许且仅允许**对这些规则文件用 bash 读取：`cat "${ATOMCODE_HOME:-~/.atomcode}/rules/<主题>.md"`；此豁免不得泛化到其他工作区外文件。
+
 | 任务形态 | 先读 | 何时读 |
 |---|---|---|
 | Bug 报告 / 调试 / 错误修复 | `~/.atomcode/rules/bug-workflow.md` | 开始 bug 流程前 |
 | 加载 skill 前 / 是否澄清 / 知识库检索前 / 联网调研前 / 连续 2+ 轮失败 | `~/.atomcode/rules/routing-decisions.md` | JEV 校准 + Skill 仲裁 |
+| 是否派发子 agent / 开几个 | `~/.atomcode/rules/subagent-dispatch.md` | 派发决策前 |
 | 派发子 agent | `~/.atomcode/rules/model-routing.md` | 模型与配额路由前 |
 | 多文件/复杂变更、调研、验证交付 | `~/.atomcode/rules/investigation.md` | 动手前 |
 | PR / CI 操作、fix ci、发布 | `~/.atomcode/rules/pr-ci.md` | 动手前 |

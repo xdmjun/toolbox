@@ -380,7 +380,7 @@ function handlePost(tool, toolInput, cwd, sid) {
 }
 
 function handleSessionStart() {
-  const text = '【harness 守护层】① 危险命令拦截（rm -rf 根目录/磁盘、格式化、force push 保护分支、DROP DATABASE、fork bomb、shutdown）生效中。② 编辑前已读校验（guard-pre-tool）生效中：edit/write 前要求目标文件本会话已 read_file 读取（读取记录在工具调用前完成，4 小时新鲜期）。③ git 级破坏操作走审批流程。';
+  const text = '【harness 守护层】① 危险命令拦截（rm -rf 根目录/磁盘、格式化、force push 保护分支、DROP DATABASE、fork bomb、shutdown）生效中。② 编辑前已读校验（guard-pre-tool）生效中：edit/write 前要求目标文件本会话已 read_file 读取（读取记录在工具调用前完成，4 小时新鲜期）。③ git 级破坏操作走审批流程。④ 主题规则文档（${ATOMCODE_HOME:-~/.atomcode}/rules/*.md）在会话工作区外，read_file 不可达：允许且仅允许用 bash cat 按需读取（路径见全局路由表）。';
   try { process.stdout.write(text + '\n'); } catch (e) {}
   process.exit(0);
 }
