@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
-  "updated": "2026-10-26",
-  "totalSkills": 50,
+  "updated": "2026-12-31",
+  "totalSkills": 51,
   "categories": [
     {
       "id": "ai-productivity",
@@ -240,6 +240,12 @@
           "name": "子 Agent 开发",
           "path": "development-workflow/subagent-driven-development",
           "description": "使用子 Agent 驱动的开发流程"
+        },
+        {
+          "id": "task-dispatcher",
+          "name": "任务调度器",
+          "path": "development-workflow/task-dispatcher",
+          "description": "Use at the start of a non-trivial multi-phase ta…"
         },
         {
           "id": "writing-plans",

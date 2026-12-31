@@ -78,6 +78,7 @@
 | 任务形态 | 先读 | 何时读 |
 |---|---|---|
 | Bug 报告 / 调试 / 错误修复 | `~/.atomcode/rules/bug-workflow.md` | 开始 bug 流程前 |
+| 同类错误重复出现（≥2 次）/ 错误教训沉淀 | `~/.atomcode/rules/correct.md` | 重复纠正成类，动手沉淀前 |
 | 加载 skill 前 / 是否澄清 / 知识库检索前 / 联网调研前 / 连续 2+ 轮失败 | `~/.atomcode/rules/routing-decisions.md` | JEV 校准 + Skill 仲裁 |
 | 是否派发子 agent / 开几个 | `~/.atomcode/rules/subagent-dispatch.md` | 派发决策前 |
 | 派发子 agent | `~/.atomcode/rules/model-routing.md` | 模型与配额路由前 |

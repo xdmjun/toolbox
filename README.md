@@ -1,7 +1,7 @@
 <!-- AUTO-GENERATED-START -->
 # Toolbox · AI Skills 仓库
 
-> 自动生成于 2026-10-26 · 共 **50** 个技能 / **9** 个分类。
+> 自动生成于 2026-12-31 · 共 **51** 个技能 / **9** 个分类。
 > 本文件目录部分为自动生成（AUTO 块），下方介绍为手写，请勿在 AUTO 块内手改。
 
 ## 分类索引
@@ -13,7 +13,7 @@
 | [code-quality](skills/code-quality/README.md) | 代码质量 | 7 |
 | [content-processing](skills/content-processing/README.md) | 内容处理 | 4 |
 | [dev-tools](skills/dev-tools/README.md) | 开发工具 | 5 |
-| [development-workflow](skills/development-workflow/README.md) | 开发流程 | 8 |
+| [development-workflow](skills/development-workflow/README.md) | 开发流程 | 9 |
 | [social-publish](skills/social-publish/README.md) | 社交发布 | 4 |
 | [visual-creation](skills/visual-creation/README.md) | 视觉创作 | 8 |
 | [web-scraping](skills/web-scraping/README.md) | 网页抓取 | 4 |
@@ -82,6 +82,7 @@
 | [planning-with-files](skills/development-workflow/planning-with-files/SKILL.md) | 文件规划 | Implements Manus-style file-based planni… |
 | [ralph-wiggum](skills/development-workflow/ralph-wiggum/SKILL.md) | 规格驱动开发 | Autonomous AI coding with spec-driven de… |
 | [subagent-driven-development](skills/development-workflow/subagent-driven-development/SKILL.md) | 子 Agent 开发 | Use when executing implementation plans … |
+| [task-dispatcher](skills/development-workflow/task-dispatcher/SKILL.md) | 任务调度器 | Use at the start of a non-trivial multi-… |
 | [writing-plans](skills/development-workflow/writing-plans/SKILL.md) | 编写计划 | Use when you have a spec or requirements… |
 
 ### 社交发布（`social-publish`）

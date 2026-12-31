@@ -1,7 +1,7 @@
 <!-- AUTO-GENERATED-START -->
 # Skills Catalog（技能总索引）
 
-> 自动生成于 2026-10-26 · 共 **50** 个技能 / **9** 个分类。
+> 自动生成于 2026-12-31 · 共 **51** 个技能 / **9** 个分类。
 > 本文件由 `gen_index.py` 生成，**请勿手改**；归类逻辑请写到各 `skills/<cat>/README.md`。
 > 这是 agent 的“电话簿”：开发时按场景匹配技能，再读对应 SKILL.md。
 
@@ -69,6 +69,7 @@
 - [planning-with-files](skills/development-workflow/planning-with-files/SKILL.md) — 文件规划
 - [ralph-wiggum](skills/development-workflow/ralph-wiggum/SKILL.md) — 规格驱动开发
 - [subagent-driven-development](skills/development-workflow/subagent-driven-development/SKILL.md) — 子 Agent 开发
+- [task-dispatcher](skills/development-workflow/task-dispatcher/SKILL.md) — 任务调度器
 - [writing-plans](skills/development-workflow/writing-plans/SKILL.md) — 编写计划
 
 ### 社交发布（`social-publish`）
